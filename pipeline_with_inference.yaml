@@ -1,0 +1,88 @@
+# PIPELINE DEFINITION
+# Name: rain-prediction-full-pipeline
+# Inputs:
+#    input_data_for_inference: str [Default: 'inputs/new_data.parquet']
+#    location: str
+#    project_id: str
+components:
+  comp-inference-op:
+    executorLabel: exec-inference-op
+    inputDefinitions:
+      parameters:
+        input_blob_name:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        prediction_output:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+defaultPipelineRoot: gs://ausweather/pipeline_root
+deploymentSpec:
+  executors:
+    exec-inference-op:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - inference_op
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.15.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef inference_op(\n    input_blob_name: str,\n    prediction_output:\
+          \ Output[Dataset]\n):\n    import sys\n    import pandas as pd\n    # Importante:\
+          \ A\xF1adir el path donde est\xE1 tu archivo inference.py en el contenedor\n\
+          \    sys.path.append(\"/app\") \n\n    from inference import run_inference_pipeline\n\
+          \n    print(f\"Iniciando inferencia para: {input_blob_name}\")\n\n    #\
+          \ Ejecutamos la funci\xF3n de tu archivo inference.py\n    # Nota: Tu funci\xF3\
+          n original ya guarda en el bucket, \n    # aqu\xED simplemente la invocamos.\n\
+          \    run_inference_pipeline(input_blob_name=input_blob_name)\n\n    # Opcional:\
+          \ Escribir un peque\xF1o log en el output del componente\n    with open(prediction_output.path,\
+          \ \"w\") as f:\n        f.write(f\"Inferencia completada exitosamente para\
+          \ {input_blob_name}\")\n\n"
+        image: us-central1-docker.pkg.dev/mlops1-487600/kbf-images/prediccion-lluvia:latest
+pipelineInfo:
+  name: rain-prediction-full-pipeline
+root:
+  dag:
+    tasks:
+      inference-op:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-inference-op
+        inputs:
+          parameters:
+            input_blob_name:
+              componentInputParameter: input_data_for_inference
+        taskInfo:
+          name: "Inferencia Batch - Predicci\xF3n de Lluvia"
+  inputDefinitions:
+    parameters:
+      input_data_for_inference:
+        defaultValue: inputs/new_data.parquet
+        isOptional: true
+        parameterType: STRING
+      location:
+        parameterType: STRING
+      project_id:
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.15.2

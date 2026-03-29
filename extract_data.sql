@@ -1,0 +1,1 @@
+SELECT * FROM `mlops1-487600.weathers.weather_aus`

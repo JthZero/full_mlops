@@ -1,0 +1,159 @@
+# PIPELINE DEFINITION
+# Name: rain-prediction-pipeline-v2
+# Inputs:
+#    location: str
+#    project_id: str
+components:
+  comp-preprocess-op:
+    executorLabel: exec-preprocess-op
+    inputDefinitions:
+      parameters:
+        project_id:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        dataset_output:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train-and-register-op:
+    executorLabel: exec-train-and-register-op
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        location:
+          parameterType: STRING
+        project_id:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        model_output:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+defaultPipelineRoot: gs://ausweather/pipeline_root
+deploymentSpec:
+  executors:
+    exec-preprocess-op:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - preprocess_op
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.15.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef preprocess_op(\n    project_id: str,\n    dataset_output: Output[Dataset]\n\
+          ):\n    import sys\n    import pandas as pd\n    # GPS para encontrar los\
+          \ archivos en la ra\xEDz del contenedor (/app)\n    sys.path.append(\"/app\"\
+          ) \n\n    from preprocessing import preprocess\n\n    # Ejecuta tu l\xF3\
+          gica (lectura de SQL y limpieza)\n    df = preprocess() \n\n    # Guardamos\
+          \ en la ruta que Vertex AI orquestar\xE1 autom\xE1ticamente\n    df.to_parquet(dataset_output.path,\
+          \ index=False)\n    print(f\"Dataset procesado guardado en: {dataset_output.path}\"\
+          )\n\n"
+        image: us-central1-docker.pkg.dev/mlops1-487600/kbf-images/prediccion-lluvia:latest
+    exec-train-and-register-op:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_and_register_op
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.15.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_and_register_op(\n    project_id: str,\n    location: str,\n\
+          \    input_dataset: Input[Dataset],\n    model_output: Output[Model]\n):\n\
+          \    import sys\n    import pandas as pd\n    sys.path.append(\"/app\")\n\
+          \n    from training import training, save_model_version\n\n    # 1. Cargar\
+          \ el dataset que viene del componente anterior\n    data = pd.read_parquet(input_dataset.path)\n\
+          \n    # 2. Entrenar el modelo (tu funci\xF3n devuelve clasificador y scaler)\n\
+          \    classifier, scaler = training(data)\n\n    # 3. Registrar en Vertex\
+          \ AI Model Registry \n    # (Usamos tu funci\xF3n save_model_version que\
+          \ ya tiene la l\xF3gica de upload)\n    save_model_version(classifier, scaler,\
+          \ version=\"v2.0\")\n\n    # Escribimos algo en el path de salida para que\
+          \ Vertex sepa que termin\xF3 bien\n    with open(model_output.path, \"w\"\
+          ) as f:\n        f.write(\"Modelo registrado exitosamente en Vertex AI\"\
+          )\n\n"
+        image: us-central1-docker.pkg.dev/mlops1-487600/kbf-images/prediccion-lluvia:latest
+pipelineInfo:
+  name: rain-prediction-pipeline-v2
+root:
+  dag:
+    tasks:
+      preprocess-op:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-preprocess-op
+        inputs:
+          parameters:
+            project_id:
+              componentInputParameter: project_id
+        taskInfo:
+          name: preprocess-op
+      train-and-register-op:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-and-register-op
+        dependentTasks:
+        - preprocess-op
+        inputs:
+          artifacts:
+            input_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: dataset_output
+                producerTask: preprocess-op
+          parameters:
+            location:
+              componentInputParameter: location
+            project_id:
+              componentInputParameter: project_id
+        taskInfo:
+          name: train-and-register-op
+  inputDefinitions:
+    parameters:
+      location:
+        parameterType: STRING
+      project_id:
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.15.2
